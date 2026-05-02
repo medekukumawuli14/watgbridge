@@ -1,0 +1,23 @@
+{
+  "name": "wa-tg-bridge",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "WhatsApp ↔ Telegram Group Bridge",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "nodemon src/index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.9",
+    "telegram": "^2.26.22",
+    "express": "^4.18.2",
+    "socket.io": "^4.7.5",
+    "qrcode": "^1.5.3",
+    "pino": "^9.2.0",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.0"
+  }
+}

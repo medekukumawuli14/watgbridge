@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WA ↔ TG Bridge</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { background: #0f1117; font-family: 'Inter', system-ui, sans-serif; }
+    .glass {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+      backdrop-filter: blur(12px);
+    }
+    .dot-pulse {
+      width: 8px; height: 8px; border-radius: 50%;
+      animation: pulse 2s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.4; } }
+    .qr-frame { padding: 12px; background: white; border-radius: 12px; display: inline-block; }
+    select option { background: #1a1d26; color: #e2e8f0; }
+    .badge-wa  { background: rgba(37,211,102,.15); color: #25d366; border: 1px solid rgba(37,211,102,.3); }
+    .badge-tg  { background: rgba(41,182,246,.15); color: #29b6f6; border: 1px solid rgba(41,182,246,.3); }
+    .badge-both{ background: rgba(167,139,250,.15); color: #a78bfa; border: 1px solid rgba(167,139,250,.3); }
+    .btn-green { background: linear-gradient(135deg,#25d366,#128C7E); }
+    .btn-blue  { background: linear-gradient(135deg,#29b6f6,#1565C0); }
+    .btn-purple{ background: linear-gradient(135deg,#a78bfa,#6d28d9); }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.2); border-radius: 2px; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-200 p-4 md:p-8">
+
+<!-- ══ HEADER ══════════════════════════════════════════════════════════ -->
+<header class="flex items-center justify-between mb-8">
+  <div>
+    <h1 class="text-2xl font-bold text-white flex items-center gap-2">
+      🌉 <span>WA ↔ TG Bridge</span>
+    </h1>
+    <p class="text-slate-400 text-sm mt-1">Forward messages between WhatsApp & Telegram groups</p>
+  </div>
+  <!-- Status pills -->
+  <div class="flex gap-2">
+    <div id="wa-pill" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium glass">
+      <span class="dot-pulse bg-slate-500" id="wa-dot"></span>
+      <span id="wa-pill-label">WhatsApp</span>
+    </div>
+    <div id="tg-pill" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium glass">
+      <span class="dot-pulse bg-slate-500" id="tg-dot"></span>
+      <span id="tg-pill-label">Telegram</span>
+    </div>
+  </div>
+</header>
+
+<!-- ══ CONNECTION CARDS ═════════════════════════════════════════════════ -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+
+  <!-- WhatsApp Card -->
+  <div class="glass rounded-2xl p-6">
+    <div class="flex items-center gap-3 mb-6">
+      <div class="w-10 h-10 rounded-xl flex items-center justify-center btn-green text-white text-lg font-bold">W</div>
+      <div>
+        <h2 class="font-semibold text-white">WhatsApp</h2>
+        <p class="text-slate-400 text-xs">Scan QR to connect your account</p>
+      </div>
+    </div>
+
+    <!-- WA: QR State -->
+    <div id="wa-qr-section">
+      <div id="wa-qr-loading" class="flex flex-col items-center py-8 gap-3">
+        <div class="spin w-8 h-8 border-2 border-slate-600 border-t-green-400 rounded-full"></div>
+        <p class="text-slate-400 text-sm">Waiting for QR code...</p>
+      </div>
+      <div id="wa-qr-display" class="hidden flex-col items-center gap-4">
+        <div class="qr-frame">
+          <img id="wa-qr-img" src="" alt="QR Code" class="w-52 h-52" />
+        </div>
+        <p class="text-slate-400 text-xs text-center">Open WhatsApp → Linked Devices → Link a Device</p>
+      </div>
+    </div>
+
+    <!-- WA: Connected State -->
+    <div id="wa-connected-section" class="hidden">
+      <div class="flex items-center gap-3 p-4 rounded-xl mb-4" style="background:rgba(37,211,102,.08); border:1px solid rgba(37,211,102,.2)">
+        <div class="w-10 h-10 rounded-full btn-green flex items-center justify-center text-white text-xl">✓</div>
+        <div>
+          <p class="text-green-400 font-medium text-sm">Connected</p>
+          <p class="text-slate-400 text-xs" id="wa-groups-count">Loading groups...</p>
+        </div>
+      </div>
+      <button onclick="waLogout()" class="w-full py-2 rounded-xl text-sm text-slate-400 border border-slate-700 hover:border-red-500 hover:text-red-400 transition-colors">
+        Disconnect & Re-scan
+      </button>
+    </div>
+  </div>
+
+  <!-- Telegram Card -->
+  <div class="glass rounded-2xl p-6">
+    <div class="flex items-center gap-3 mb-6">
+      <div class="w-10 h-10 rounded-xl flex items-center justify-center btn-blue text-white text-lg font-bold">T</div>
+      <div>
+        <h2 class="font-semibold text-white">Telegram</h2>
+        <p class="text-slate-400 text-xs">Sign in with your phone number</p>
+      </div>
+    </div>
+
+    <!-- TG: Phone step -->
+    <div id="tg-phone-section">
+      <p class="text-slate-400 text-sm mb-4">Enter your phone number with country code:</p>
+      <div class="flex gap-2">
+        <input id="tg-phone-input" type="tel" placeholder="+233XXXXXXXXX"
+          class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+        <button onclick="tgSendCode()" id="tg-send-code-btn"
+          class="btn-blue px-4 py-2.5 rounded-xl text-sm font-medium text-white whitespace-nowrap hover:opacity-90 transition-opacity">
+          Send Code
+        </button>
+      </div>
+    </div>
+
+    <!-- TG: Code step -->
+    <div id="tg-code-section" class="hidden">
+      <p class="text-slate-400 text-sm mb-4">Enter the code Telegram sent you:</p>
+      <div class="flex gap-2 mb-3">
+        <input id="tg-code-input" type="text" placeholder="12345" maxlength="8"
+          class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors tracking-widest text-center text-lg" />
+        <button onclick="tgVerifyCode()" id="tg-verify-btn"
+          class="btn-blue px-4 py-2.5 rounded-xl text-sm font-medium text-white hover:opacity-90 transition-opacity">
+          Verify
+        </button>
+      </div>
+      <button onclick="tgBack()" class="text-slate-500 text-xs hover:text-slate-300 transition-colors">← Change number</button>
+    </div>
+
+    <!-- TG: 2FA step -->
+    <div id="tg-2fa-section" class="hidden">
+      <p class="text-slate-400 text-sm mb-4">🔐 Two-Factor Authentication required:</p>
+      <div class="flex gap-2">
+        <input id="tg-2fa-input" type="password" placeholder="Your 2FA password"
+          class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors" />
+        <button onclick="tgVerify2FA()"
+          class="btn-blue px-4 py-2.5 rounded-xl text-sm font-medium text-white hover:opacity-90 transition-opacity">
+          Confirm
+        </button>
+      </div>
+    </div>
+
+    <!-- TG: Connected state -->
+    <div id="tg-connected-section" class="hidden">
+      <div class="flex items-center gap-3 p-4 rounded-xl mb-4" style="background:rgba(41,182,246,.08); border:1px solid rgba(41,182,246,.2)">
+        <div class="w-10 h-10 rounded-full btn-blue flex items-center justify-center text-white text-xl">✓</div>
+        <div>
+          <p class="text-blue-400 font-medium text-sm">Connected</p>
+          <p class="text-slate-400 text-xs" id="tg-groups-count">Loading chats...</p>
+        </div>
+      </div>
+      <button onclick="tgLogout()" class="w-full py-2 rounded-xl text-sm text-slate-400 border border-slate-700 hover:border-red-500 hover:text-red-400 transition-colors">
+        Disconnect Telegram
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ BRIDGE BUILDER ════════════════════════════════════════════════════ -->
+<div id="bridge-builder" class="glass rounded-2xl p-6 mb-8 hidden">
+  <h2 class="font-semibold text-white text-lg mb-2">🔗 Link a Group</h2>
+  <p class="text-slate-400 text-sm mb-6">Select a WhatsApp group, choose a direction, then pick a Telegram group.</p>
+
+  <div class="grid grid-cols-1 md:grid-cols-7 gap-4 items-end">
+
+    <!-- WA Group -->
+    <div class="md:col-span-3">
+      <label class="block text-xs text-slate-400 mb-2 font-medium uppercase tracking-wider">WhatsApp Group</label>
+      <div class="relative">
+        <select id="wa-group-select"
+          class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-green-500 transition-colors appearance-none pr-10">
+          <option value="">Select group...</option>
+        </select>
+        <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">▾</span>
+      </div>
+    </div>
+
+    <!-- Direction -->
+    <div class="md:col-span-1">
+      <label class="block text-xs text-slate-400 mb-2 font-medium uppercase tracking-wider">Direction</label>
+      <select id="direction-select"
+        class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500 transition-colors appearance-none text-center">
+        <option value="wa-tg">WA → TG</option>
+        <option value="tg-wa">TG → WA</option>
+        <option value="both">Both ↔</option>
+      </select>
+    </div>
+
+    <!-- TG Group -->
+    <div class="md:col-span-3">
+      <label class="block text-xs text-slate-400 mb-2 font-medium uppercase tracking-wider">Telegram Group / Channel</label>
+      <div class="relative">
+        <select id="tg-group-select"
+          class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 transition-colors appearance-none pr-10">
+          <option value="">Select group...</option>
+        </select>
+        <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">▾</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="flex justify-end mt-4">
+    <button onclick="addBridge()" id="add-bridge-btn"
+      class="btn-purple px-6 py-2.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity flex items-center gap-2">
+      <span>+ Link Groups</span>
+    </button>
+  </div>
+
+  <div id="bridge-error" class="hidden mt-3 p-3 rounded-xl text-sm" style="background:rgba(239,68,68,.1); border:1px solid rgba(239,68,68,.2); color:#f87171;"></div>
+</div>
+
+<!-- ══ ACTIVE BRIDGES ════════════════════════════════════════════════════ -->
+<div id="bridges-section" class="glass rounded-2xl p-6 hidden">
+  <div class="flex items-center justify-between mb-6">
+    <div>
+      <h2 class="font-semibold text-white text-lg">⚡ Active Bridges</h2>
+      <p class="text-slate-400 text-xs mt-1" id="bridges-subtitle">No bridges yet</p>
+    </div>
+    <span id="bridge-count-badge" class="px-3 py-1 rounded-full text-xs font-bold bg-purple-900 text-purple-300 hidden">0</span>
+  </div>
+  <div id="bridges-list" class="flex flex-col gap-3"></div>
+</div>
+
+<!-- ══ NOT READY NOTICE ══════════════════════════════════════════════════ -->
+<div id="not-ready-notice" class="glass rounded-2xl p-8 text-center">
+  <div class="text-4xl mb-3">🔌</div>
+  <h3 class="text-white font-semibold mb-2">Connect Both Apps First</h3>
+  <p class="text-slate-400 text-sm">Scan WhatsApp QR and sign in to Telegram to start bridging groups.</p>
+</div>
+
+<!-- ══ TOAST ═════════════════════════════════════════════════════════════ -->
+<div id="toast" class="fixed bottom-6 right-6 glass rounded-2xl px-5 py-3 text-sm font-medium text-white transform translate-y-24 transition-all duration-300 z-50 max-w-xs"></div>
+
+<script>
+const socket = io();
+
+// ── State ─────────────────────────────────────────────────────────────────
+let waConnected = false, tgConnected = false;
+let waGroups = [], tgGroups = [];
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function toast(msg, type = 'info') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.background = type === 'error' ? 'rgba(239,68,68,.9)' : type === 'success' ? 'rgba(37,211,102,.9)' : 'rgba(30,32,40,.95)';
+  el.classList.remove('translate-y-24');
+  el.classList.add('translate-y-0');
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.replace('translate-y-0', 'translate-y-24'), 3500);
+}
+
+function show(id)    { document.getElementById(id)?.classList.remove('hidden'); }
+function hide(id)    { document.getElementById(id)?.classList.add('hidden'); }
+function setBtn(id, loading, text) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.disabled = loading;
+  btn.innerHTML = loading
+    ? `<span class="spin inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full"></span>`
+    : text;
+}
+
+function updateWAStatus(connected) {
+  waConnected = connected;
+  const dot  = document.getElementById('wa-dot');
+  const label = document.getElementById('wa-pill-label');
+  dot.className = `dot-pulse ${connected ? 'bg-green-400' : 'bg-slate-500'}`;
+  label.textContent = connected ? 'WhatsApp ✓' : 'WhatsApp';
+
+  if (connected) {
+    hide('wa-qr-section'); show('wa-connected-section');
+  } else {
+    show('wa-qr-section'); hide('wa-connected-section');
+    document.getElementById('wa-qr-display')?.classList.add('hidden');
+    document.getElementById('wa-qr-loading')?.classList.remove('hidden');
+  }
+  updateBridgeBuilder();
+}
+
+function updateTGStatus(connected) {
+  tgConnected = connected;
+  const dot  = document.getElementById('tg-dot');
+  const label = document.getElementById('tg-pill-label');
+  dot.className = `dot-pulse ${connected ? 'bg-blue-400' : 'bg-slate-500'}`;
+  label.textContent = connected ? 'Telegram ✓' : 'Telegram';
+
+  if (connected) {
+    hide('tg-phone-section'); hide('tg-code-section'); hide('tg-2fa-section');
+    show('tg-connected-section');
+    loadTGGroups();
+  } else {
+    show('tg-phone-section'); hide('tg-code-section'); hide('tg-2fa-section');
+    hide('tg-connected-section');
+  }
+  updateBridgeBuilder();
+}
+
+function updateBridgeBuilder() {
+  const ready = waConnected && tgConnected;
+  if (ready) {
+    show('bridge-builder');
+    show('bridges-section');
+    hide('not-ready-notice');
+  } else {
+    hide('bridge-builder');
+    hide('bridges-section');
+    show('not-ready-notice');
+  }
+}
+
+function populateSelect(selectId, items, nameKey, idKey, badge) {
+  const sel = document.getElementById(selectId);
+  const current = sel.value;
+  sel.innerHTML = `<option value="">Select group...</option>`;
+  items.forEach(item => {
+    const opt = document.createElement('option');
+    opt.value = item[idKey];
+    opt.textContent = item[nameKey];
+    sel.appendChild(opt);
+  });
+  if (current) sel.value = current;
+}
+
+async function loadTGGroups() {
+  try {
+    const res = await fetch('/api/telegram/groups');
+    const data = await res.json();
+    if (data.error) return;
+    tgGroups = data;
+    populateSelect('tg-group-select', tgGroups, 'name', 'id');
+    document.getElementById('tg-groups-count').textContent = `${tgGroups.length} groups/channels loaded`;
+    toast(`${tgGroups.length} Telegram chats loaded`, 'success');
+  } catch {}
+}
+
+function renderBridges(bridges) {
+  const list = document.getElementById('bridges-list');
+  const subtitle = document.getElementById('bridges-subtitle');
+  const badge  = document.getElementById('bridge-count-badge');
+
+  if (!bridges.length) {
+    list.innerHTML = `
+      <div class="text-center py-8 text-slate-500">
+        <div class="text-3xl mb-2">🔗</div>
+        <p class="text-sm">No bridges yet. Link a WhatsApp group to a Telegram group above.</p>
+      </div>`;
+    subtitle.textContent = 'No bridges yet';
+    badge.classList.add('hidden');
+    return;
+  }
+
+  badge.classList.remove('hidden');
+  badge.textContent = bridges.length;
+  subtitle.textContent = `${bridges.length} active bridge${bridges.length > 1 ? 's' : ''}`;
+
+  const dirLabel = { 'wa-tg': 'WA → TG', 'tg-wa': 'TG → WA', 'both': 'Both ↔' };
+  const dirClass = { 'wa-tg': 'badge-wa', 'tg-wa': 'badge-tg', 'both': 'badge-both' };
+
+  list.innerHTML = bridges.map(b => `
+    <div class="flex items-center gap-4 p-4 rounded-xl" style="background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.06)">
+      <!-- WA Group -->
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2 mb-0.5">
+          <span class="w-2 h-2 rounded-full bg-green-400 flex-shrink-0"></span>
+          <span class="text-white text-sm font-medium truncate">${escHtml(b.waGroupName || b.waGroupId)}</span>
+        </div>
+        <p class="text-slate-500 text-xs ml-4">WhatsApp</p>
+      </div>
+
+      <!-- Direction badge -->
+      <div class="flex-shrink-0">
+        <span class="px-2.5 py-1 rounded-full text-xs font-semibold ${dirClass[b.direction] || 'badge-both'}">
+          ${dirLabel[b.direction] || b.direction}
+        </span>
+      </div>
+
+      <!-- TG Group -->
+      <div class="flex-1 min-w-0 text-right">
+        <div class="flex items-center gap-2 justify-end mb-0.5">
+          <span class="text-white text-sm font-medium truncate">${escHtml(b.tgGroupName || b.tgGroupId)}</span>
+          <span class="w-2 h-2 rounded-full bg-blue-400 flex-shrink-0"></span>
+        </div>
+        <p class="text-slate-500 text-xs mr-4">Telegram</p>
+      </div>
+
+      <!-- Stats -->
+      <div class="flex-shrink-0 text-right hidden md:block">
+        <p class="text-xs text-slate-400" id="stat-${b.id}">
+          ${b.stats ? `✅ ${b.stats.forwarded} · ❌ ${b.stats.errors}` : '—'}
+        </p>
+      </div>
+
+      <!-- Delete -->
+      <button onclick="removeBridge('${b.id}')"
+        class="flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:text-red-400 hover:bg-red-900/20 transition-colors">
+        ✕
+      </button>
+    </div>
+  `).join('');
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── WA Actions ────────────────────────────────────────────────────────────
+async function waLogout() {
+  if (!confirm('Disconnect WhatsApp? You will need to scan QR again.')) return;
+  await fetch('/api/whatsapp/logout', { method: 'POST' });
+  updateWAStatus(false);
+  toast('WhatsApp disconnected');
+}
+
+// ── TG Actions ────────────────────────────────────────────────────────────
+async function tgSendCode() {
+  const phone = document.getElementById('tg-phone-input').value.trim();
+  if (!phone) return toast('Enter your phone number', 'error');
+
+  setBtn('tg-send-code-btn', true);
+  try {
+    const res  = await fetch('/api/telegram/send-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+
+    hide('tg-phone-section'); show('tg-code-section');
+    document.getElementById('tg-code-input').focus();
+    toast('Code sent! Check your Telegram app.');
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    setBtn('tg-send-code-btn', false, 'Send Code');
+  }
+}
+
+async function tgVerifyCode() {
+  const code = document.getElementById('tg-code-input').value.trim();
+  if (!code) return toast('Enter the code', 'error');
+
+  setBtn('tg-verify-btn', true);
+  try {
+    const res  = await fetch('/api/telegram/verify-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (data.needs2FA) {
+      hide('tg-code-section'); show('tg-2fa-section');
+      document.getElementById('tg-2fa-input').focus();
+      toast('2FA required — enter your password');
+      return;
+    }
+    // connected event will handle the rest
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    setBtn('tg-verify-btn', false, 'Verify');
+  }
+}
+
+async function tgVerify2FA() {
+  const password = document.getElementById('tg-2fa-input').value;
+  if (!password) return toast('Enter your 2FA password', 'error');
+
+  try {
+    const res  = await fetch('/api/telegram/verify-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+}
+
+function tgBack() {
+  hide('tg-code-section'); show('tg-phone-section');
+}
+
+async function tgLogout() {
+  if (!confirm('Disconnect Telegram? You will need to sign in again.')) return;
+  await fetch('/api/telegram/logout', { method: 'POST' });
+  updateTGStatus(false);
+  toast('Telegram disconnected');
+}
+
+// ── Bridge Actions ─────────────────────────────────────────────────────────
+async function addBridge() {
+  const waSelect   = document.getElementById('wa-group-select');
+  const tgSelect   = document.getElementById('tg-group-select');
+  const dirSelect  = document.getElementById('direction-select');
+  const errEl      = document.getElementById('bridge-error');
+
+  errEl.classList.add('hidden');
+
+  const waGroupId   = waSelect.value;
+  const tgGroupId   = tgSelect.value;
+  const direction   = dirSelect.value;
+  const waGroupName = waSelect.options[waSelect.selectedIndex]?.text || waGroupId;
+  const tgGroupName = tgSelect.options[tgSelect.selectedIndex]?.text || tgGroupId;
+
+  if (!waGroupId) { errEl.textContent = 'Select a WhatsApp group'; errEl.classList.remove('hidden'); return; }
+  if (!tgGroupId) { errEl.textContent = 'Select a Telegram group'; errEl.classList.remove('hidden'); return; }
+
+  setBtn('add-bridge-btn', true);
+  try {
+    const res  = await fetch('/api/bridges', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waGroupId, waGroupName, tgGroupId, tgGroupName, direction }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+
+    waSelect.value = ''; tgSelect.value = '';
+    toast(`Bridge created: ${waGroupName} ↔ ${tgGroupName}`, 'success');
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    setBtn('add-bridge-btn', false, '+ Link Groups');
+  }
+}
+
+async function removeBridge(id) {
+  if (!confirm('Remove this bridge?')) return;
+  const res  = await fetch(`/api/bridges/${id}`, { method: 'DELETE' });
+  const data = await res.json();
+  if (data.error) toast(data.error, 'error');
+  else toast('Bridge removed');
+}
+
+// ── Socket Events ─────────────────────────────────────────────────────────
+socket.on('wa:qr', (qrDataUrl) => {
+  const img = document.getElementById('wa-qr-img');
+  img.src = qrDataUrl;
+  hide('wa-qr-loading');
+  document.getElementById('wa-qr-display')?.classList.remove('hidden');
+  document.getElementById('wa-qr-display')?.classList.add('flex');
+});
+
+socket.on('wa:connected', () => {
+  updateWAStatus(true);
+  toast('WhatsApp connected! 🟢', 'success');
+});
+
+socket.on('wa:disconnected', () => updateWAStatus(false));
+socket.on('wa:logged_out', () => { updateWAStatus(false); toast('WhatsApp logged out'); });
+
+socket.on('wa:status', (s) => { if (s) updateWAStatus(true); });
+
+socket.on('wa:groups', (groups) => {
+  waGroups = groups;
+  populateSelect('wa-group-select', groups, 'name', 'id');
+  document.getElementById('wa-groups-count').textContent = `${groups.length} groups loaded`;
+});
+
+socket.on('tg:connected', () => {
+  updateTGStatus(true);
+  toast('Telegram connected! 🔵', 'success');
+});
+
+socket.on('tg:disconnected', () => updateTGStatus(false));
+socket.on('tg:status', (s) => { if (s) updateTGStatus(true); });
+
+socket.on('bridge:ready', (bridges) => {
+  updateBridgeBuilder();
+  renderBridges(bridges || []);
+});
+
+socket.on('bridge:updated', (bridges) => renderBridges(bridges || []));
+
+socket.on('bridge:stats', (stats) => {
+  Object.entries(stats).forEach(([id, s]) => {
+    const el = document.getElementById(`stat-${id}`);
+    if (el) el.textContent = `✅ ${s.forwarded} · ❌ ${s.errors}`;
+  });
+});
+
+// ── Init: fetch current status ─────────────────────────────────────────────
+(async () => {
+  try {
+    const res  = await fetch('/api/status');
+    const data = await res.json();
+    if (data.wa) updateWAStatus(true);
+    if (data.tg) updateTGStatus(true);
+    if (data.bridges) renderBridges(data.bridges);
+
+    // Load WA groups if already connected
+    if (data.wa) {
+      const r = await fetch('/api/whatsapp/groups');
+      const g = await r.json();
+      if (!g.error) {
+        waGroups = g;
+        populateSelect('wa-group-select', g, 'name', 'id');
+        document.getElementById('wa-groups-count').textContent = `${g.length} groups loaded`;
+      }
+    }
+  } catch {}
+})();
+</script>
+</body>
+</html>
